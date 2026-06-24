@@ -191,7 +191,7 @@ with tab_upload:
 
         with col1:
             st.write("#### Original Media Preview")
-            st.image(file_path, use_container_width=True)
+            st.image(file_path, use_column_width=True)
 
         with col2:
             st.write("#### AI Pipeline Analysis")
@@ -210,7 +210,7 @@ with tab_upload:
                             st.success(f"✅ Detected {face_count} face(s) — Multi-signal AI analysis complete!")
 
                             annotated_rgb = cv2.cvtColor(annotated_img, cv2.COLOR_BGR2RGB)
-                            st.image(annotated_rgb, use_container_width=True,
+                            st.image(annotated_rgb, use_column_width=True,
                                      caption="Red = Fake  |  Green = Real  |  Grey = Non-Biometric")
 
                             for idx, res in enumerate(results):
@@ -358,7 +358,7 @@ with tab_video:
                         for i, fpath in enumerate(frame_paths):
                             col_idx = i % len(frame_cols)
                             with frame_cols[col_idx]:
-                                st.image(fpath, use_container_width=True)
+                                st.image(fpath, use_column_width=True)
                                 st.caption(f"Frame {os.path.basename(fpath).replace('frame_','').replace('.jpg','')}")
 
                     # Log to database
