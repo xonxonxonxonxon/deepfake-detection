@@ -2,9 +2,10 @@ FROM python:3.13-slim
 
 WORKDIR /app
 
-# Install system deps for OpenCV
+# Install system deps for OpenCV + MediaPipe
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1-mesa-glx libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 \
+    libgles2-mesa libegl1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for caching
