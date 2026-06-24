@@ -1,0 +1,8 @@
+streamlit>=1.30
+opencv-python>=4.8
+pillow>=10.0
+numpy>=1.24
+torch>=2.0
+transformers>=4.36
+mediapipe>=0.10.9
+huggingface-hub>=0.20

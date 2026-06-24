@@ -1,0 +1,412 @@
+import streamlit as st
+import cv2
+import os
+from PIL import Image
+import numpy as np
+from database import init_db, log_scan, get_scan_history
+from detector import detect_faces_and_analyze, process_video
+import tempfile
+
+# Page Config
+st.set_page_config(
+    page_title="Deepfake Detection System",
+    page_icon="🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Initialize database
+init_db()
+
+# Create directory to store uploaded scans
+SCANS_DIR = "static/scans"
+os.makedirs(SCANS_DIR, exist_ok=True)
+
+# Custom Styling (Rich dark glassmorphism theme)
+st.markdown("""
+    <style>
+    .main {
+        background-color: #0d1117;
+        color: #c9d1d9;
+    }
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 24px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        height: 50px;
+        white-space: pre-wrap;
+        background-color: #161b22;
+        border-radius: 8px;
+        color: #8b949e;
+        padding-left: 20px;
+        padding-right: 20px;
+        border: 1px solid #30363d;
+    }
+    .stTabs [aria-selected="true"] {
+        background-color: #21262d;
+        color: #58a6ff;
+        border: 1px solid #58a6ff;
+    }
+    .card {
+        background: #161b22;
+        padding: 20px;
+        border-radius: 10px;
+        border: 1px solid #30363d;
+        margin-bottom: 20px;
+    }
+    .signal-bar {
+        height: 8px;
+        border-radius: 4px;
+        margin: 4px 0;
+    }
+    .signal-label {
+        display: inline-block;
+        width: 90px;
+        color: #8b949e;
+        font-size: 0.85em;
+    }
+    .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 0.75em;
+        font-weight: 600;
+        margin-left: 6px;
+    }
+    .badge-green { background: #1a3a2a; color: #3fb950; border: 1px solid #3fb950; }
+    .badge-blue  { background: #1a2a3a; color: #58a6ff; border: 1px solid #58a6ff; }
+    .badge-gold  { background: #3a2a1a; color: #d29922; border: 1px solid #d29922; }
+    </style>
+""", unsafe_allow_html=True)
+
+# Sidebar Branding
+with st.sidebar:
+    st.image("https://img.icons8.com/nolan/128/security-shield.png", width=80)
+    st.title("DeepGuard AI")
+    st.write("🛡️ Next-Gen Media Authentication")
+    st.markdown("---")
+    st.info("""
+    **v3 Accuracy Edition**
+    - Face alignment
+    - Dual-model ensemble
+    - Test-time augmentation
+    - DCT frequency analysis
+    - Boundary artifact detection
+    - Video support
+    """)
+
+# Title Banner
+st.title("🛡️ AI-Powered Deepfake Detection System")
+st.write("Verifying authenticity of digital media content.")
+
+# Tab Layout
+tab_home, tab_upload, tab_history, tab_video, tab_education, tab_about = st.tabs([
+    "🏠 Home", "📤 Upload & Analyze", "📜 History", "🎬 Video Analysis", "📘 Educational Module", "ℹ️ About Project"
+])
+
+# --- HELPER: render a single face result card ---
+def render_face_card(idx, res):
+    box        = res["box"]
+    label      = res["label"]
+    confidence = res["confidence"]
+    tier       = res["tier"]
+    signals    = res.get("signals", {})
+    tta_used   = res.get("tta_used", False)
+    aligned    = res.get("aligned", False)
+
+    if label == "Inconclusive (Non-Biometric)":
+        color = "#7f8c8d"
+        tier_emoji = "⚪"
+        text_details = (
+            f"<p>Confidence: <strong>N/A</strong></p>"
+            f"<p>Confidence Tier: ⚙️ <strong>{tier}</strong></p>"
+            f"<p style='color:#e67e22;'>⚠️ <em>Non-human face structure detected.</em></p>"
+        )
+    else:
+        color = "#e74c3c" if label == "Fake" else "#2ecc71"
+        tier_map = {"Confident": "🟢", "Likely": "🟡", "Uncertain": "🔴"}
+        tier_emoji = tier_map.get(tier, "⚪")
+        text_details = f"<p>AI Model Score: <strong>{signals.get('model', 0):.1f}%</strong></p>"
+        if signals.get("dct", 0) > 0 or signals.get("boundary", 0) > 0:
+            text_details += (
+                f"<p style='font-size:0.85em; color:#8b949e;'>"
+                f"DCT Frequency: {signals.get('dct', 0):.1f}% &nbsp;|&nbsp; "
+                f"Boundary: {signals.get('boundary', 0):.1f}%"
+                f"</p>"
+            )
+        # Badges
+        badges = []
+        if tta_used:
+            badges.append('<span class="badge badge-blue">TTA</span>')
+        if aligned:
+            badges.append('<span class="badge badge-green">Aligned</span>')
+        badge_html = " ".join(badges)
+
+        text_details += f"<p>Confidence Tier: {tier_emoji} <strong>{tier}</strong> {badge_html}</p>"
+
+    st.markdown(f"""
+    <div class="card">
+        <h5>Face #{idx + 1}</h5>
+        <p>Ensemble Verdict: <strong style='color:{color}; font-size:1.15em;'>{label}</strong></p>
+        {text_details}
+        <small style='color:#888;'>Bounding box: {box}</small>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# --- TAB 1: HOME ---
+with tab_home:
+    st.markdown("""
+    ### Welcome to the Deepfake Detection Hub
+    In today's digital age, realistic synthetic faces generated by AI (Generative Adversarial Networks & Diffusion Models) are used to spread misinformation and commit fraud. This application provides a robust validation mechanism to authenticate digital media files.
+
+    #### Key Capabilities:
+    1. **Face-First Extraction**: Reduces false positives by pre-filtering images and only inspecting localized facial boundaries.
+    2. **Multi-Signal Analysis**: Combines deep learning ensemble, DCT frequency analysis, and boundary artifact detection.
+    3. **Face Alignment**: Normalizes pose before classification for more consistent results.
+    4. **Test-Time Augmentation**: Averages predictions across multiple views for borderline cases.
+    5. **Video Support**: Processes video files frame-by-frame with cross-frame face tracking.
+
+    #### Accuracy Tiers:
+    - 🟢 **Confident** (≥80%) — High reliability
+    - 🟡 **Likely** (65–79%) — Moderate reliability
+    - 🔴 **Uncertain** (<65%) — Low reliability, exercise caution
+    """)
+    st.image("https://img.icons8.com/nolan/256/combo-chart.png", width=150)
+
+# --- TAB 2: UPLOAD & ANALYZE ---
+with tab_upload:
+    st.subheader("Upload Digital Media for Validation")
+    uploaded_file = st.file_uploader("Choose an Image (JPG, PNG, JPEG)...", type=["jpg", "png", "jpeg"])
+
+    if uploaded_file is not None:
+        file_bytes = uploaded_file.read()
+        file_path = os.path.join(SCANS_DIR, uploaded_file.name)
+        with open(file_path, "wb") as f:
+            f.write(file_bytes)
+
+        st.success("File uploaded successfully!")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.write("#### Original Media Preview")
+            st.image(file_path, use_container_width=True)
+
+        with col2:
+            st.write("#### AI Pipeline Analysis")
+            if st.button("Run Deepfake Validation"):
+                with st.spinner("Analyzing image... Please wait..."):
+                    try:
+                        annotated_img, face_count, results, quality_warnings = detect_faces_and_analyze(file_bytes)
+
+                        for warn in quality_warnings:
+                            st.warning(warn)
+
+                        if face_count == 0:
+                            st.warning("⚠️ No Human Faces Detected! Deepfake analysis bypassed to prevent false positive flags (e.g. landscapes, game screenshots).")
+                            log_scan(uploaded_file.name, "No Face Detected", 0.0, 0, file_path)
+                        else:
+                            st.success(f"✅ Detected {face_count} face(s) — Multi-signal AI analysis complete!")
+
+                            annotated_rgb = cv2.cvtColor(annotated_img, cv2.COLOR_BGR2RGB)
+                            st.image(annotated_rgb, use_container_width=True,
+                                     caption="Red = Fake  |  Green = Real  |  Grey = Non-Biometric")
+
+                            for idx, res in enumerate(results):
+                                render_face_card(idx, res)
+
+                            annotated_path = os.path.join(SCANS_DIR, "annotated_" + uploaded_file.name)
+                            cv2.imwrite(annotated_path, annotated_img)
+
+                            primary_label = results[0]["label"]
+                            primary_conf  = results[0]["confidence"]
+                            log_scan(uploaded_file.name, primary_label, primary_conf, face_count, annotated_path)
+
+                    except Exception as e:
+                        st.error(f"Error executing analysis: {e}")
+
+# --- TAB 3: HISTORY ---
+with tab_history:
+    st.subheader("Deepfake Detection History Log")
+    if st.button("Refresh History Table"):
+        st.rerun()
+
+    history = get_scan_history()
+
+    if not history:
+        st.info("No scans performed yet.")
+    else:
+        for item in history:
+            filename, timestamp, label, confidence, face_count, img_path = item
+            color = "red" if label == "Fake" else "green"
+
+            with st.container():
+                st.markdown(f"""
+                <div class="card">
+                    <div style="display:flex; justify-content:space-between;">
+                        <h4>{filename}</h4>
+                        <span style="color:gray;">{timestamp}</span>
+                    </div>
+                    <p>Status: <strong style="color:{color};">{label}</strong> | Confidence: <strong>{confidence:.2f}%</strong> | Face Count: <strong>{face_count}</strong></p>
+                </div>
+                """, unsafe_allow_html=True)
+                if img_path and os.path.exists(img_path):
+                    st.image(img_path, width=250)
+
+# --- TAB 4: VIDEO ANALYSIS ---
+with tab_video:
+    st.subheader("Video Deepfake Analysis")
+    st.markdown("Upload a video to analyze faces across frames with temporal aggregation.")
+
+    video_file = st.file_uploader("Choose a Video (MP4, AVI, MOV)...", type=["mp4", "avi", "mov", "webm", "mkv"])
+
+    if video_file is not None:
+        # Save temp file
+        video_bytes = video_file.read()
+        video_name = os.path.splitext(video_file.name)[0]
+        video_ext  = os.path.splitext(video_file.name)[1]
+        video_path = os.path.join(SCANS_DIR, f"_{video_file.name}")
+        with open(video_path, "wb") as f:
+            f.write(video_bytes)
+
+        st.success(f"Video uploaded: {video_file.name} ({len(video_bytes) / 1024 / 1024:.1f} MB)")
+
+        col1, col2 = st.columns([1, 2])
+
+        with col1:
+            sample_rate = st.number_input("Frame sample rate (every Nth frame)", min_value=1, max_value=120, value=30)
+
+        with col2:
+            st.markdown("##### Processing Options")
+            st.markdown("""
+            - **Lower sample rate** = faster processing, less accuracy
+            - **Higher sample rate** = slower processing, more temporal data
+            - Processing time scales with video length and sample rate
+            """)
+
+        if st.button("Analyze Video"):
+            with st.spinner("Analyzing video frames... This may take a while for long videos."):
+                try:
+                    result = process_video(video_path, sample_rate=sample_rate)
+
+                    video_info  = result.get("video_info", {})
+                    summary     = result.get("summary", {})
+                    tracks      = result.get("face_tracks", [])
+                    frame_paths = result.get("annotated_frame_paths", [])
+
+                    # --- Summary ---
+                    st.markdown("### 📊 Video Analysis Summary")
+                    verdict  = summary.get("verdict", "N/A")
+                    conf     = summary.get("confidence", 0.0)
+                    tier     = summary.get("tier", "N/A")
+                    v_color  = "#e74c3c" if verdict == "Fake" else "#2ecc71"
+
+                    col_a, col_b, col_c, col_d = st.columns(4)
+                    with col_a:
+                        st.metric("Verdict", f"{verdict}", delta_color="off")
+                        st.markdown(f"<p style='color:{v_color}; font-size:1.8em; font-weight:bold;'>{verdict}</p>", unsafe_allow_html=True)
+                    with col_b:
+                        st.metric("Confidence", f"{conf:.1f}%")
+                    with col_c:
+                        st.metric("Tier", tier)
+                    with col_d:
+                        st.metric("Faces Tracked", summary.get("total_tracked_faces", 0))
+
+                    st.markdown(f"""
+                    <div class="card">
+                        <small>
+                        FPS: {video_info.get('fps', 0):.0f} &nbsp;|&nbsp;
+                        Duration: {video_info.get('duration_s', 0):.1f}s &nbsp;|&nbsp;
+                        Total Frames: {video_info.get('total_frames', 0)} &nbsp;|&nbsp;
+                        Frames Analyzed: {summary.get('total_frames_analyzed', 0)}
+                        </small>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    # --- Per-face tracks ---
+                    if tracks:
+                        st.markdown("### 👤 Per-Face Tracking Results")
+                        for track in tracks:
+                            tid     = track["id"]
+                            flabel  = track.get("majority_label", "N/A")
+                            avg_sc  = track.get("avg_model_score", 0.0)
+                            cnt     = track.get("frame_count", 0)
+                            ffirst  = track.get("first_frame", 0)
+                            flast   = track.get("last_frame", 0)
+                            fcolor  = "#e74c3c" if flabel == "Fake" else "#2ecc71"
+
+                            st.markdown(f"""
+                            <div class="card">
+                                <h5>Tracked Face #{tid + 1}</h5>
+                                <p>
+                                    Verdict: <strong style='color:{fcolor};'>{flabel}</strong> &nbsp;|&nbsp;
+                                    Avg Model Score: <strong>{avg_sc:.1f}%</strong> &nbsp;|&nbsp;
+                                    Frames: <strong>{cnt}</strong> &nbsp;|&nbsp;
+                                    1st: frame <strong>{ffirst}</strong> &nbsp;|&nbsp;
+                                    Last: frame <strong>{flast}</strong>
+                                </p>
+                            </div>
+                            """, unsafe_allow_html=True)
+                    else:
+                        st.warning("No faces detected in any video frame.")
+
+                    # --- Sample annotated frames ---
+                    if frame_paths:
+                        st.markdown("### 🖼️ Sample Annotated Frames")
+                        frame_cols = st.columns(min(5, len(frame_paths)))
+                        for i, fpath in enumerate(frame_paths):
+                            col_idx = i % len(frame_cols)
+                            with frame_cols[col_idx]:
+                                st.image(fpath, use_container_width=True)
+                                st.caption(f"Frame {os.path.basename(fpath).replace('frame_','').replace('.jpg','')}")
+
+                    # Log to database
+                    log_scan(video_file.name, verdict, conf, summary.get("total_tracked_faces", 0), "")
+
+                except Exception as e:
+                    st.error(f"Error processing video: {e}")
+
+
+# --- TAB 5: EDUCATIONAL MODULE ---
+with tab_education:
+    st.subheader("Deepfake Education & Awareness")
+    st.markdown("""
+    ### What are Deepfakes?
+    A deepfake is synthetic media in which a person in an existing image or video is replaced with someone else's likeness. They leverage machine learning techniques, particularly **Generative Adversarial Networks (GANs)**, to construct highly convincing fake media.
+
+    ### How to Spot a Deepfake Manually:
+    * **Unnatural Blinking**: Early deepfakes often failed to replicate natural blinking patterns.
+    * **Lighting & Shadow Anomalies**: Look for shadows that don't match the direction of the light source, or inconsistent lighting on the forehead vs. the cheeks.
+    * **Audio-to-Lip Sync Mismatch**: In videos, speech audio might be misaligned with mouth gestures.
+    * **Weird Glitches**: Synthetic video faces might flicker near the jawline or ears, or blur when turning sideways.
+
+    ### How This System Detects Deepfakes:
+    * **🧠 Dual-Model Ensemble**: Two different AI architectures (SigLIP2 + ViT) analyze each face independently and their verdicts are averaged.
+    * **🔄 Test-Time Augmentation**: Borderline cases are re-evaluated on flipped, rotated, and brightness-adjusted versions for a more robust consensus.
+    * **📊 DCT Frequency Analysis**: Inspects the frequency distribution of the image — GAN-generated images often have abnormal high-frequency patterns.
+    * **🔲 Boundary Artifact Detection**: Measures sharpness mismatch at the face boundary, catching blending artifacts common in face swaps.
+
+    ### UN Sustainable Development Goal (SDG) Alignment:
+    This project aligns with **SDG 16 (Peace, Justice and Strong Institutions)** by providing accessible open-source tools to combat synthetic media disinformation, digital identity fraud, and malicious scams.
+    """)
+
+# --- TAB 6: ABOUT PROJECT ---
+with tab_about:
+    st.subheader("About the FYP Project")
+    st.markdown("""
+    * **Project Title**: AI-Powered Deepfake Detection System
+    * **Academic Year**: 2025/26
+    * **Author**: Syed Raiz Jamallulil
+    * **Supervisor**: Ranjini A/P Shanmugam
+    * **Institution**: Tunku Abdul Rahman University of Management and Technology
+
+    ### Technical Stack
+    * **Frontend**: Streamlit
+    * **Face Detection**: MediaPipe BlazeFace (full-range + short-range)
+    * **Face Alignment**: MediaPipe 478-point FaceMesh
+    * **Deep Learning**: Hugging Face Transformers (SigLIP2 + ViT)
+    * **Computer Vision**: OpenCV
+    * **Signal Analysis**: DCT frequency analysis, Laplacian boundary detection
+    * **Storage**: SQLite
+    """)
