@@ -180,28 +180,32 @@ def _ensure_dnn():
 
 processors, models = [], []
 for mid in MODEL_IDS:
-    print(f"Loading model: {mid} …")
+    print(f"Loading model: {mid} …", flush=True)
     try:
-        proc = AutoImageProcessor.from_pretrained(mid)
+        proc = AutoImageProcessor.from_pretrained(mid, use_fast=False)
         mdl  = AutoModelForImageClassification.from_pretrained(mid)
         mdl.eval()
         processors.append(proc)
         models.append(mdl)
-        print(f"  [OK] Loaded successfully.")
+        print(f"  [OK] Loaded successfully.", flush=True)
     except Exception as exc:
-        print(f"  [ERROR] Failed to load {mid}: {exc}")
+        import traceback
+        print(f"  [ERROR] Failed to load {mid}:", flush=True)
+        traceback.print_exc()
         processors.append(None)
         models.append(None)
 
 # Style model
-print(f"Loading style model: {STYLE_MODEL_ID} …")
+print(f"Loading style model: {STYLE_MODEL_ID} …", flush=True)
 try:
-    style_processor = AutoImageProcessor.from_pretrained(STYLE_MODEL_ID)
+    style_processor = AutoImageProcessor.from_pretrained(STYLE_MODEL_ID, use_fast=False)
     style_model     = AutoModelForImageClassification.from_pretrained(STYLE_MODEL_ID)
     style_model.eval()
-    print("  [OK] Style model loaded successfully.")
+    print("  [OK] Style model loaded successfully.", flush=True)
 except Exception as e:
-    print(f"  [ERROR] Failed to load style model: {e}")
+    import traceback
+    print(f"  [ERROR] Failed to load style model:", flush=True)
+    traceback.print_exc()
     style_processor, style_model = None, None
 
 # ---------------------------------------------------------------------------
