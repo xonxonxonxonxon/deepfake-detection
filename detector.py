@@ -144,7 +144,7 @@ def _ensure_mediapipe():
     if _face_detector_full is None:
         _face_detector_full = mp_vision.FaceDetector.create_from_options(
             mp_vision.FaceDetectorOptions(
-                base_options=BaseOptions(model_asset_path=FACE_DETECTOR_MODEL_FULL),
+                base_options=BaseOptions(model_asset_path=FACE_DETECTOR_MODEL_FULL, delegate=BaseOptions.Delegate.CPU),
                 running_mode=VisionRunningMode.IMAGE,
                 min_detection_confidence=0.50,
             )
@@ -152,7 +152,7 @@ def _ensure_mediapipe():
     if _face_detector_short is None:
         _face_detector_short = mp_vision.FaceDetector.create_from_options(
             mp_vision.FaceDetectorOptions(
-                base_options=BaseOptions(model_asset_path=FACE_DETECTOR_MODEL_SHORT),
+                base_options=BaseOptions(model_asset_path=FACE_DETECTOR_MODEL_SHORT, delegate=BaseOptions.Delegate.CPU),
                 running_mode=VisionRunningMode.IMAGE,
                 min_detection_confidence=0.50,
             )
@@ -160,7 +160,7 @@ def _ensure_mediapipe():
     if _face_landmarker is None:
         _face_landmarker = mp_vision.FaceLandmarker.create_from_options(
             mp_vision.FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=FACE_LANDMARKER_MODEL),
+                base_options=BaseOptions(model_asset_path=FACE_LANDMARKER_MODEL, delegate=BaseOptions.Delegate.CPU),
                 running_mode=VisionRunningMode.IMAGE,
                 min_face_detection_confidence=0.50,
                 output_face_blendshapes=False,
