@@ -13,11 +13,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-# Run the app
+# Run the app (Streamlit UI)
 streamlit run app.py
 
-# Install dependencies (no requirements.txt — install from imports)
-pip install streamlit opencv-python pillow numpy torch transformers mediapipe
+# Run the REST API (separate terminal)
+uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+
+# Docker (single service)
+docker build -t deepguard .
+docker run -p 8501:8501 deepguard
+
+# Docker (both services)
+docker-compose up -d
+
+# Tests
+python -m pytest tests/ -v
 
 # Fine-tune the model on your own images
 pip install accelerate peft torchvision
@@ -26,12 +36,39 @@ pip install accelerate peft torchvision
 python finetune.py
 # 3. Change MODEL_IDS in detector.py to: ["./deepfake-finetuned"]
 
+# Benchmark
+python benchmark.py --dir data/val --csv report.csv
+
 # The app will be served at http://localhost:8501
 ```
 
 ## Project Architecture
 
-Three files form the core:
+### File Map
+
+```
+.
+├── app.py              # Streamlit frontend (7 tabs)
+├── api.py              # FastAPI REST API (port 8000)          ★ NEW
+├── auth.py             # Password-based authentication         ★ NEW
+├── config.py           # Centralised config dataclass          ★ NEW
+├── database.py         # SQLite v2 (caching, per-face signals, search)
+├── detector.py         # Deepfake detection pipeline (v3)
+├── log_config.py       # Rotating-file + console logging       ★ NEW
+├── finetune.py         # LoRA fine-tuning script
+├── finetune_convnext.py# ConvNeXt fine-tuning script
+├── benchmark.py        # Validation-set benchmark
+├── requirements.txt    # Pinned dependencies                   ★ NEW
+├── Dockerfile          # Multi-stage build                     ★ REWRITTEN
+├── docker-compose.yml  # Streamlit + API services              ★ NEW
+├── .github/workflows/  # CI/CD (test → build → scan)          ★ NEW
+├── tests/
+│   ├── test_detector.py    # 28 unit tests                     ★ NEW
+│   └── test_database.py    # 6 integration tests               ★ NEW
+└── .streamlit/
+    ├── secrets.toml            # Auth credentials (gitignored)  ★ NEW
+    └── secrets.toml.example    # Template for contributors      ★ NEW
+```
 
 ### `app.py` — Streamlit Frontend
 - Six tabs: Home, Upload & Analyze, History, Video Analysis, Educational Module, About

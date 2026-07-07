@@ -1,0 +1,123 @@
+# =============================================================================
+# docker-compose.yml — DeepGuard AI full-stack deployment
+#
+# Services:
+#   streamlit   — Streamlit UI on port 8501
+#   api         — FastAPI REST API on port 8000
+#   redis       — Message broker for Celery task queue
+#   worker      — Celery worker for async video processing
+#
+# Usage:
+#   docker-compose up -d              # Start everything
+#   docker-compose up streamlit api   # UI + API only (no async video)
+#   docker-compose down               # Stop everything
+# =============================================================================
+
+version: "3.9"
+
+services:
+  # ── Redis (message broker for Celery) ───────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: deepguard-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - deepguard_redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # ── Celery Worker ───────────────────────────────────────────────────────────
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deepguard:latest
+    container_name: deepguard-worker
+    volumes:
+      - deepguard_data:/app/static/scans
+      - deepguard_db:/app/deepfake_history.db
+      - deepguard_cache_db:/app/deepfake_cache.db
+      - deepguard_logs:/app/logs
+    environment:
+      - DF_LOG_LEVEL=INFO
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - PYTHONUNBUFFERED=1
+    command: >
+      celery -A tasks worker
+      --loglevel=info
+      --concurrency=1
+      --without-heartbeat
+      --without-gossip
+      --without-mingle
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── Streamlit UI ────────────────────────────────────────────────────────────
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deepguard:latest
+    container_name: deepguard-ui
+    ports:
+      - "8501:8501"
+    volumes:
+      - deepguard_data:/app/static/scans
+      - deepguard_db:/app/deepfake_history.db
+      - deepguard_cache_db:/app/deepfake_cache.db
+      - deepguard_logs:/app/logs
+    environment:
+      - DF_PORT=8501
+      - DF_LOG_LEVEL=INFO
+      - DF_MAX_UPLOAD_MB=50
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+  # ── FastAPI REST API ────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deepguard:latest
+    container_name: deepguard-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - deepguard_data:/app/static/scans
+      - deepguard_db:/app/deepfake_history.db
+      - deepguard_cache_db:/app/deepfake_cache.db
+      - deepguard_logs:/app/logs
+    environment:
+      - DF_LOG_LEVEL=INFO
+      - DF_MAX_UPLOAD_MB=50
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - PYTHONUNBUFFERED=1
+    command: >
+      uvicorn api:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 2
+      --log-level info
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+volumes:
+  deepguard_data:
+  deepguard_db:
+  deepguard_cache_db:
+  deepguard_logs:
+  deepguard_redis:

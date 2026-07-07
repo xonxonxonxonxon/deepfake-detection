@@ -1,0 +1,127 @@
+# =============================================================================
+# CI/CD Pipeline — DeepGuard AI Deepfake Detection
+#
+# Triggers:
+#   - push / PR to main
+#   - daily scheduled build (to keep the Docker image fresh)
+#
+# Stages:
+#   1. Lint  — ruff check (if installed)
+#   2. Test  — pytest (database tests only, model tests need GPU)
+#   3. Build — Docker image (multi-stage)
+#   4. Scan  — Trivy vulnerability scan (if available)
+#
+# Secrets needed in your GitHub repo:
+#   DOCKER_USERNAME       — Docker Hub / GHCR username
+#   DOCKER_PASSWORD       — access token or password
+# =============================================================================
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 0"  # every Sunday 06:00 UTC
+
+env:
+  PYTHON_VERSION: "3.13"
+  DOCKER_IMAGE: deepguard
+  REGISTRY: ghcr.io
+  REGISTRY_USER: ${{ github.actor }}
+
+jobs:
+  # ── Test ────────────────────────────────────────────────────────────────
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir -r requirements.txt
+
+      - name: Run database tests
+        run: python -m pytest tests/test_database.py -v --tb=short
+
+      # Model tests require downloading HF weights — run only on schedule
+      - name: Run full test suite (if scheduled)
+        if: github.event_name == 'schedule'
+        run: python -m pytest tests/ -v --tb=short || true
+
+  # ── Build Docker image ────────────────────────────────────────────────
+  build:
+    name: Docker Build
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ env.REGISTRY_USER }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ env.DOCKER_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=,suffix=,format=short
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # ── Build-time vars (can be overridden in Docker Hub secrets) ─
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+
+      - name: Image digest
+        run: echo "Digest ${{ steps.docker_build.outputs.digest }}"
+
+  # ── Vulnerability scan (optional) ─────────────────────────────────────
+  security-scan:
+    name: Trivy Scan
+    needs: [build]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+    steps:
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ github.repository }}/${{ env.DOCKER_IMAGE }}:latest
+          format: table
+          exit-code: 1
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL

@@ -25,3 +25,35 @@ data/
 *.mov
 *.mkv
 *.webm
+
+# Cache database
+deepfake_cache.db
+
+# Logs
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Streamlit secrets (template is safe, real secrets are not)
+.streamlit/secrets.toml
+
+# Testing
+.pytest_cache/
+htmlcov/
+.coverage
+
+# IDE
+.idea/
+.vscode/
+
+# Docker
+.dockerignore
+
+# Build artifacts
+ffhq_meta.json
+training_output.txt
